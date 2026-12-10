@@ -1,0 +1,461 @@
+---
+title: "OPIM 5603- Statistics in Business Analytics"
+author: "Clifford Weed, Igor Lopes, Lyse-Myrtha Marcelus, Yadiris Vega."
+date: "2026-01-16"
+output:
+  pdf_document:
+    toc: true
+    number_sections: true
+    latex_engine: xelatex
+  word_document:
+    toc: true
+subtitle: "Case 1-Delivery Performance and Customer Satisfaction"
+editor_options:
+  markdown:
+    wrap: 72
+---
+# Data preparation and quality assessment
+```{r}
+# Importing Olist file data
+olist <- read.csv("Case_Olist_Delivery_Data.csv", stringsAsFactors = FALSE)
+
+# Checking rows and columns
+dim(olist)
+
+# Checking variable names and data types
+str(olist)
+
+# Count duplicate order IDs
+sum(duplicated(olist$Order_ID))
+
+# Count missing values in each column
+colSums(is.na(olist))
+
+# Count blank entries in text columns
+sapply(olist[sapply(olist, is.character)], function(x) {
+  sum(trimws(x) == "", na.rm = TRUE)})
+
+# Item counts must be positive whole numbers
+sum(olist$Items_Count < 1 | olist$Items_Count %% 1 != 0)
+
+# Review scores must be whole numbers between 1 and 5
+sum(!olist$Review_Score %in% 1:5)
+
+# Prices and freight charges cannot be negative
+sum(olist$Order_Value_BRL < 0)
+sum(olist$Freight_Value_BRL < 0)
+
+# Delivery times cannot be negative
+sum(olist$Promised_Days < 0)
+sum(olist$Delivery_Days < 0)
+
+# Late-delivery labels must be Yes or No
+sum(!olist$Late_Delivery %in% c("Yes", "No"))
+
+# Delay must equal actual minus promised delivery time
+sum(olist$Delivery_Delay_Days !=
+      (olist$Delivery_Days - olist$Promised_Days))
+
+# Late-delivery labels must agree with the delay
+sum(olist$Late_Delivery !=
+      ifelse(olist$Delivery_Delay_Days > 0, "Yes", "No"))
+
+```
+```{r}
+# Converting purchase dates from text to Date
+olist$Purchase_Date <- as.Date(olist$Purchase_Date, format = "%Y-%m-%d")
+
+# Converting categorical variables to factors
+olist$Customer_State <- factor(olist$Customer_State)
+olist$Product_Category <- factor(olist$Product_Category)
+olist$Late_Delivery <- factor(olist$Late_Delivery, levels = c("No", "Yes"))
+
+# Checking for failed date conversions
+sum(is.na(olist$Purchase_Date))
+
+# Verifying the updated variable types
+str(olist)
+
+```
+The dataset contains 1,000 delivered orders and 12 variables. Checks found no duplicate order identifiers, missing values, or blank text entries. Ratings and item counts met their valid-value requirements, and monetary values and delivery times were nonnegative. Delivery delays matched actual minus promised delivery times, and late-delivery indicators were consistent with those delays. Purchase dates were converted to Date format, while customer state, product category, and late-delivery status were converted to factors. Review scores remained numeric for the required statistical calculations. No records were removed or values imputed, and the source CSV was not manually edited.
+
+# Descriptive statistical analysis
+```{r}
+# Select variables for descriptive statistics
+analysis_vars <- olist[c(
+  "Review_Score", "Delivery_Days", "Delivery_Delay_Days",
+  "Order_Value_BRL", "Freight_Value_BRL")] 
+
+# Calculating all required descriptive statistics
+summary_table <- sapply(analysis_vars, function(x) {
+  c(
+    n = length(x),
+    Mean = mean(x),
+    Median = median(x),
+    SD = sd(x),
+    Q1 = unname(quantile(x, 0.25)),
+    Q3 = unname(quantile(x, 0.75)),
+    IQR = IQR(x),
+    Minimum = min(x),
+    Maximum = max(x),
+    Skewness = mean((x - mean(x))^3) /
+      mean((x - mean(x))^2)^(3/2),
+    Excess_Kurtosis = mean((x - mean(x))^4) /
+      mean((x - mean(x))^2)^2 - 3 )})
+
+# Displaying a formatted table
+knitr::kable(
+  summary_table,
+  digits = 2,
+  col.names = c(
+    "Review score", "Delivery (days)", "Delay (days)",
+    "Order value (BRL)", "Freight (BRL)" ),
+  caption = "Descriptive Statistics for Delivered Orders")
+
+```
+Review scores. Customers gave an average rating of 4.15 out of 5, with a median of 4 and a standard deviation of 0.91. The middle 50% of ratings fell between 4 and 5. Negative skewness (−1.02) reflects ratings concentrated at the higher end, with a tail toward lower scores.
+
+Delivery performance. Delivery took an average of 11.72 days and a median of 11 days. The middle 50% of orders arrived within 7–14 days, but delivery times reached 50 days. Positive skewness (1.99) and a standard deviation of 6.73 days show that the average conceals substantial variation.
+
+Delivery delays. Orders arrived an average of 7.68 days before the promised date, with a median of 9 days early. However, delays ranged from 25 days early to 30 days late. The positive skewness (1.49) indicates a tail toward late deliveries, which deserves attention despite the early average arrival.
+
+Order value and freight. Mean order value was BRL 150.87, compared with a median of BRL 113.91. Its high standard deviation (BRL 139.77) and positive skewness (3.65) indicate considerable variation and a small number of large orders pulling the mean upward. Freight charges were also right-skewed, averaging BRL 24.91 with a median of BRL 23.87 and a standard deviation of BRL 9.82.
+
+Table note. Kurtosis is reported as excess kurtosis, with 0 as the normal-distribution benchmark. The particularly high values for order value (23.20) and freight (10.86) indicate pronounced tails and extreme observations.
+
+```{r}
+# Counting orders by late-delivery status
+late_summary <- as.data.frame(table(olist$Late_Delivery))
+names(late_summary) <- c("Late delivery", "Orders")
+
+# Calculate percentages
+late_summary$Percentage <- 100 * late_summary$Orders / nrow(olist)
+
+# Display the table
+knitr::kable(
+  late_summary,
+  digits = 1,
+  caption = "Late-Delivery Status")
+
+```
+Late deliveries accounted for 10.3% of orders, slightly above management’s 10% target by 0.3 percentage points. Although most orders arrived on or before the promised date, roughly one in ten missed that commitment. The confidence interval analysis will assess whether the population late-delivery rate is consistent with the target.
+
+```{r}
+# Counting orders by state, from highest to lowest
+state_counts <- sort(table(olist$Customer_State), decreasing = TRUE)
+
+# Top five states and combine the remainder
+state_summary <- data.frame(
+  State = c(names(state_counts)[1:5], "Other states"),
+  Orders = c(as.numeric(state_counts[1:5]), sum(state_counts[-(1:5)])))
+
+# Calculating each group's share of all orders
+state_summary$Percentage <- 100 * state_summary$Orders / nrow(olist)
+
+knitr::kable(
+  state_summary,
+  digits = 1,
+  col.names = c("Customer state", "Orders", "Percentage (%)"),
+  caption = "Customer States by Order Volume")
+
+```
+Orders were concentrated in SP, which accounted for 41.6% of the sample, followed by RJ (12.0%) and MG (11.3%). Together, these three states represented 64.9% of orders. This concentration makes them important locations for monitoring delivery performance, although order volume alone does not establish which states have the greatest delivery problems.
+
+```{r}
+# Ranking product categories by order count
+category_counts <- sort(table(olist$Product_Category), decreasing = TRUE)
+
+# Top five categories and combine the remainder
+category_summary <- data.frame(
+  Category = c(names(category_counts)[1:5], "Other categories"),
+  Orders = c(
+    as.numeric(category_counts[1:5]),
+    sum(category_counts[-(1:5)])))
+
+# Making category labels easier to read
+category_summary$Category <- gsub("_", " ", category_summary$Category)
+
+# Calculating percentages
+category_summary$Percentage <- 100 * category_summary$Orders / nrow(olist)
+
+knitr::kable(
+  category_summary,
+  digits = 1,
+  col.names = c("Product category", "Orders", "Percentage (%)"),
+  caption = "Product Categories by Order Volume")
+
+```
+Health and beauty was the largest product category, representing 13.4% of orders, followed by sports and leisure (11.2%) and bed, bath, and table (9.9%). The five largest categories together accounted for 52.4%, with the remaining 47.6% spread across other categories. Order volume was therefore distributed across a broad product mix. These counts describe the marketplace’s sales composition; they do not establish which categories experience poorer delivery performance.
+
+# Outlier analysis
+```{r}
+# Calculating delivery-time outlier boundaries
+delivery_q1 <- unname(quantile(olist$Delivery_Days, 0.25))
+delivery_q3 <- unname(quantile(olist$Delivery_Days, 0.75))
+delivery_iqr <- IQR(olist$Delivery_Days)
+
+delivery_lower <- delivery_q1 - 1.5 * delivery_iqr
+delivery_upper <- delivery_q3 + 1.5 * delivery_iqr
+
+# Flagging potential outliers without deleting orders
+delivery_outlier <- olist$Delivery_Days < delivery_lower |
+                    olist$Delivery_Days > delivery_upper
+
+# Displaying boundaries and outlier count
+delivery_outlier_summary <- data.frame(
+  "Lower boundary (days)" = delivery_lower,
+  "Upper boundary (days)" = delivery_upper,
+  "Outlier count" = sum(delivery_outlier),
+  "Percentage (%)" = 100 * mean(delivery_outlier),
+  check.names = FALSE)
+
+knitr::kable(
+  delivery_outlier_summary,
+  digits = 2,
+  caption = "Delivery-Time Outliers: 1.5 × IQR Rule")
+
+```
+
+
+```{r}
+# Creating a comparison vector;original dataset intact
+delivery_without_outliers <- olist$Delivery_Days[!delivery_outlier]
+
+delivery_comparison <- data.frame(
+  Group = c("All orders", "Excluding delivery-time outliers"),
+  n = c(length(olist$Delivery_Days), length(delivery_without_outliers)),
+  Mean = c(mean(olist$Delivery_Days), mean(delivery_without_outliers)),
+  Median = c(median(olist$Delivery_Days), median(delivery_without_outliers)),
+  SD = c(sd(olist$Delivery_Days), sd(delivery_without_outliers)))
+
+knitr::kable(
+  delivery_comparison,
+  digits = 2,
+  caption = "Delivery Time With and Without Outliers (Days)")
+
+```
+The 1.5 × IQR rule identified 45 deliveries (4.5%) taking more than 24.5 days. Excluding these observations reduced average delivery time from 11.72 to 10.67 days and the standard deviation from 6.73 to 4.59 days, while the median decreased from 11 to 10 days. These long deliveries therefore increase both the average and variability. Both sample means remain below the 13-day target, although confidence intervals are needed for the population-level assessment. The flagged observations are plausible extreme delivery times, and the quality checks found no evidence that they were errors. They are retained in the main analysis because excluding them would omit the experience of customers facing unusually long waits.
+
+```{r}
+# Identify order-value outliers using the 1.5 x IQR rule
+order_q1 <- quantile(olist$Order_Value_BRL, 0.25)
+order_q3 <- quantile(olist$Order_Value_BRL, 0.75)
+order_iqr <- IQR(olist$Order_Value_BRL)
+
+order_outlier <- olist$Order_Value_BRL < (order_q1 - 1.5 * order_iqr) |
+                 olist$Order_Value_BRL > (order_q3 + 1.5 * order_iqr)
+
+# Creating a comparison vector; original dataset intact
+order_without_outliers <- olist$Order_Value_BRL[!order_outlier]
+
+order_comparison <- data.frame(
+  Group = c("All orders", "Excluding order-value outliers"),
+  n = c(length(olist$Order_Value_BRL), length(order_without_outliers)),
+  Mean = c(mean(olist$Order_Value_BRL), mean(order_without_outliers)),
+  Median = c(median(olist$Order_Value_BRL), median(order_without_outliers)),
+  SD = c(sd(olist$Order_Value_BRL), sd(order_without_outliers)))
+
+knitr::kable(
+  order_comparison,
+  digits = 2,
+  caption = "Order Value With and Without Outliers (BRL)")
+```
+The outlier analysis identified 54 orders (5.4%) with unusually extreme values. Excluding these observations reduced the average order value from BRL 150.87 to BRL 126.51, while the median decreased only slightly from BRL 113.91 to BRL 109.00. The standard deviation also declined considerably, from BRL 139.77 to BRL 79.68. These differences suggest that extreme order values increase both the overall average and variability, which makes the median a more representative measure of a typical order. However, these observations should not be automatically removed, as they may reflect legitimate purchases rather than data errors.
+
+# Visual analysis
+```{r}
+# Histogram of actual delivery times
+hist(
+  olist$Delivery_Days,
+  breaks = "FD",
+  col = "lightblue",
+  border = "white",
+  main = "Distribution of Delivery Times",
+  xlab = "Actual Delivery Time (Days)",
+  ylab = "Number of Orders")
+
+# Adding mean and median reference lines
+abline(v = mean(olist$Delivery_Days),
+       col = "red", lwd = 2, lty = 2)
+
+abline(v = median(olist$Delivery_Days),
+       col = "darkblue", lwd = 2, lty = 3)
+
+legend(
+  "topright",
+  legend = c("Mean", "Median"),
+  col = c("red", "darkblue"),
+  lwd = 2,
+  lty = c(2, 3),
+  bty = "n")
+
+```
+Delivery times are positively skewed, with most orders arriving within approximately 5 to 15 days. The mean delivery time of 11.72 days is slightly higher than the median of 11 days, reflecting the influence of unusually long deliveries. Although most orders are concentrated within a relatively narrow range, a small number take considerably longer, with some approaching 50 days. These observations extend the right tail of the distribution and increase the average delivery time. This suggests that management should pay particular attention to prolonged delivery times rather than relying exclusively on the overall average.
+
+```{r}
+# Histogram of order values
+hist(
+  olist$Order_Value_BRL,
+  breaks = "FD",
+  col = "lightblue",
+  border = "white",
+  main = "Distribution of Order Values",
+  xlab = "Order Value (BRL)",
+  ylab = "Number of Orders")
+
+# Adding mean and median reference lines
+abline(v = mean(olist$Order_Value_BRL),
+       col = "red", lwd = 2, lty = 2)
+
+abline(v = median(olist$Order_Value_BRL),
+       col = "darkblue", lwd = 2, lty = 3)
+
+legend(
+  "topright",
+  legend = c("Mean", "Median"),
+  col = c("red", "darkblue"),
+  lwd = 2,
+  lty = c(2, 3),
+  bty = "n")
+
+```
+Order values are positively skewed, with most purchases concentrated at the lower end of the distribution and a small number exceeding BRL 1,000. The mean order value of BRL 150.87 is considerably higher than the median of BRL 113.91, indicating that high-value purchases pull the average upward. This is consistent with the outlier analysis, where excluding 54 extreme observations reduced the mean to BRL 126.51 and the standard deviation from BRL 139.77 to BRL 79.68. The median therefore provides a more representative measure of a typical purchase, while the mean remains useful for understanding overall transaction value.
+
+```{r}
+# Calculating frequency of customer review scores
+review_counts <- table(
+  factor(olist$Review_Score, levels = 1:5))
+
+# Creating bar chart
+bar_positions <- barplot(
+  review_counts,
+  col = "lightblue",
+  border = "white",
+  main = "Distribution of Customer Review Scores",
+  xlab = "Customer Review Score",
+  ylab = "Number of Orders",
+  ylim = c(0, max(review_counts) * 1.15))
+
+# Displaying frequency above each bar
+text(
+  x = bar_positions,
+  y = review_counts,
+  labels = review_counts,
+  pos = 3,
+  cex = 0.9)
+
+```
+Customer review scores are concentrated at the higher end of the rating scale, with 419 customers assigning a score of 5 and another 379 assigning a score of 4. Together, these ratings account for 79.8% of all orders, suggesting generally favorable customer experiences. Only 6% of customers gave ratings of 1 or 2. However, the average review score is approximately 4.15, slightly below management's target of 4.20. While overall satisfaction appears strong, the results indicate some room for improvement. Further analysis is needed to determine whether delivery performance is associated with lower customer ratings.
+
+```{r}
+# Comparing delivery times by late-delivery status
+boxplot(
+  Delivery_Days ~ Late_Delivery,
+  data = olist,
+  col = c("lightblue", "lightcoral"),
+  border = "gray40",
+  main = "Delivery Times by Late-Delivery Status",
+  xlab = "Late-Delivery Status",
+  ylab = "Actual Delivery Time (Days)")
+
+```
+Orders delivered late generally experienced longer and more variable delivery times. The median delivery time for late orders was approximately 23 days, compared with 10 days for orders delivered on time or early. Late deliveries also exhibited a wider spread, with some taking as long as 50 days. This suggests that late deliveries are not limited to minor delays but include cases of substantially prolonged fulfillment. Although late orders account for only 10.3% of the dataset, their longer delivery times warrant operational attention. Management should investigate the factors contributing to these delays, particularly among orders with the longest fulfillment periods.
+
+```{r}
+# Scatterplot of review scores versus delivery times
+set.seed(5603)
+
+plot(
+  jitter(olist$Delivery_Days, amount = 0.25),
+  jitter(olist$Review_Score, amount = 0.16),
+  col = adjustcolor("steelblue", alpha.f = 0.7),
+  pch = 16,
+  main = "Customer Review Scores vs. Delivery Times",
+  xlab = "Actual Delivery Time (Days)",
+  ylab = "Customer Review Score",
+  ylim = c(0.5, 5.5))
+
+# Add fitted linear trend line using original observations
+abline(
+  lm(Review_Score ~ Delivery_Days, data = olist),
+  col = "red",
+  lwd = 2)
+
+legend(
+  "bottomleft",
+  legend = "Linear Trend",
+  col = "red",
+  lwd = 2,
+  bty = "n")
+
+```
+The scatterplot indicates a negative relationship between delivery time and customer satisfaction. Orders with shorter delivery times generally received higher review scores, while longer deliveries were more frequently associated with lower ratings. The downward-sloping trend line reinforces this pattern, although review scores vary across delivery times. These findings suggest that improving delivery performance could be an important opportunity to strengthen customer satisfaction.However, because the data are observational, this relationship does not establish that longer delivery times directly cause lower customer ratings.
+
+# Confidence intervals
+```{r}
+# 95% confidence interval for mean delivery time
+delivery_ci <- t.test(
+  olist$Delivery_Days,
+  conf.level = 0.95)
+
+# Creating a summary table
+delivery_ci_table <- data.frame(
+  Metric = "Mean Delivery Time (Days)",
+  Mean = unname(delivery_ci$estimate),
+  Lower_CI = delivery_ci$conf.int[1],
+  Upper_CI = delivery_ci$conf.int[2])
+
+knitr::kable(
+  delivery_ci_table,
+  digits = 2,
+  caption = "95% Confidence Interval for Mean Delivery Time")
+
+```
+The average delivery time was 11.72 days, with a 95% confidence interval ranging from 11.30 to 12.14 days. The interval was calculated using a one-sample t-method. Because the entire interval falls below management's 13-day target, the results provide statistical evidence that average delivery performance meets the established benchmark. However, this finding does not eliminate concerns about individual orders experiencing substantial delays.
+
+```{r}
+# 95% confidence interval for mean customer review score
+review_ci <- t.test(
+  olist$Review_Score,
+  conf.level = 0.95)
+
+# Creating a summary table
+review_ci_table <- data.frame(
+  Metric = "Mean Customer Review Score",
+  Mean = unname(review_ci$estimate),
+  Lower_CI = review_ci$conf.int[1],
+  Upper_CI = review_ci$conf.int[2])
+
+knitr::kable(
+  review_ci_table,
+  digits = 2,
+  caption = "95% Confidence Interval for Mean Customer Review Score")
+
+```
+The average customer review score was 4.15, with a 95% confidence interval of approximately 4.09 to 4.20, calculated using a one-sample t-method. Although the sample mean falls below management's target of 4.20, the confidence interval includes the target value. Therefore, the results do not provide sufficient evidence to conclude that the population average is below 4.20. However, they do not establish that the target has been achieved. Customer satisfaction remains an area for improvement, particularly given the observed relationship between longer delivery times and lower ratings.
+
+```{r}
+# 95% confidence interval for late-delivery proportion
+late_count <- sum(olist$Late_Delivery == "Yes")
+total_orders <- sum(!is.na(olist$Late_Delivery))
+
+late_ci <- prop.test(
+  x = late_count,
+  n = total_orders,
+  conf.level = 0.95,
+  correct = FALSE)
+
+# Creating a summary table in percentages
+late_ci_table <- data.frame(
+  Metric = "Late-Delivery Rate (%)",
+  Rate = 100 * late_count / total_orders,
+  Lower_CI = 100 * late_ci$conf.int[1],
+  Upper_CI = 100 * late_ci$conf.int[2])
+
+knitr::kable(
+  late_ci_table,
+  digits = 2,
+  caption = "95% Confidence Interval for Late-Delivery Rate")
+
+```
+The late-delivery rate was 10.3%, with a 95% confidence interval ranging from 8.57% to 12.34%, calculated using a score-based proportion interval. Although the observed rate slightly exceeds management's 10% target, the confidence interval includes the benchmark. The evidence is therefore insufficient to conclude that the population late-delivery rate exceeds 10%. However, it also does not establish that the target is being met. Given the potential impact of delivery delays on customer satisfaction, reducing the frequency of late deliveries remains an important operational priority.
