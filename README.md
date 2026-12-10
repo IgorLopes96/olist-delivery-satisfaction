@@ -1,8 +1,8 @@
 # Olist Delivery Performance & Customer Satisfaction
 
-Statistical evaluation of delivery performance and customer satisfaction for a Brazilian e-commerce marketplace, tested against three management targets using **99,441 real orders** from the public Olist dataset.
+Statistical evaluation of delivery performance and customer satisfaction for a Brazilian e-commerce marketplace, tested against three management targets using **99,441 real orders and 1000 orders sample in the business case - OPIM5603 ** from the public Olist dataset.
 
-**Tools:** Python (pandas, NumPy, SciPy, statsmodels, Matplotlib) · **Methods:** descriptive statistics, outlier analysis (1.5 × IQR), t-intervals, Wilson score interval, correlation
+**Tools:** Python (pandas, NumPy, SciPy, statsmodels, Matplotlib), R (EDA, Descriptive statistical analysis, Outlier analysis, Visual analysis, Confidence interval) · **Methods:** descriptive statistics, outlier analysis (1.5 × IQR), t-intervals, Wilson score interval, correlation
 
 📄 [Full report (PDF)](report/Olist_Delivery_Satisfaction_Report.pdf) · 📓 [Notebook](notebooks/olist_delivery_analysis.ipynb) · 🔗 [Kaggle version](https://www.kaggle.com/code/igormlopes/olist-delivery-performance-customer-satisfaction)
 
